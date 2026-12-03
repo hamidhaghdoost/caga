@@ -106,13 +106,18 @@ export default function Users() {
               </Td>
               <Td>{formatDistanceToNow(new Date(user.created_at), { addSuffix: true })}</Td>
               <Td>
-                {user.id !== profile?.id && isAdmin ? (
+                {isAdmin ? (
                   <div className="flex items-center gap-2">
                     {user.status === 'active' ? (
                       <Button
                         size="sm"
                         icon="archive-box"
-                        onClick={() => confirmAction(`Archive ${user.name}?`) && run(supabase.from('profiles').update({ status: 'archived' }).eq('id', user.id))}
+                        onClick={() => {
+                          const prompt = user.id === profile?.id
+                            ? 'Archive your own profile? You can still sign in and restore it from the Archived filter.'
+                            : `Archive ${user.name}?`
+                          if (confirmAction(prompt)) run(supabase.from('profiles').update({ status: 'archived' }).eq('id', user.id))
+                        }}
                       >
                         Archive
                       </Button>
@@ -134,28 +139,38 @@ export default function Users() {
                     <Button
                       size="sm"
                       icon="key"
+                      aria-label={user.id === profile?.id ? 'Reset your password' : `Reset ${user.name}'s password`}
                       onClick={async () => {
-                        if (!confirmAction(`Reset ${user.name}'s password to 'password'?`)) return
+                        const prompt = user.id === profile?.id
+                          ? "Reset your password to 'password'?"
+                          : `Reset ${user.name}'s password to 'password'?`
+                        if (!confirmAction(prompt)) return
                         const res = await callAdminFunction({ action: 'reset_password', profile_id: user.id })
                         toast(res.error ?? 'Password reset.', res.error ? 'danger' : 'success')
                       }}
                     />
-                    <Button
-                      size="sm"
-                      icon="arrow-right-start-on-rectangle"
-                      onClick={async () => {
-                        if (!confirmAction(`Log in as ${user.name}?`)) return
-                        const err = await impersonate(user.id)
-                        if (err) return toast(err, 'danger')
-                        navigate('/dashboard')
-                      }}
-                    />
-                    <Button
-                      size="sm"
-                      icon="trash"
-                      variant="danger"
-                      onClick={() => confirmAction(`Permanently delete ${user.name}? This cannot be undone.`) && run(supabase.from('profiles').delete().eq('id', user.id))}
-                    />
+                    {user.id !== profile?.id ? (
+                      <>
+                        <Button
+                          size="sm"
+                          icon="arrow-right-start-on-rectangle"
+                          aria-label={`Log in as ${user.name}`}
+                          onClick={async () => {
+                            if (!confirmAction(`Log in as ${user.name}?`)) return
+                            const err = await impersonate(user.id)
+                            if (err) return toast(err, 'danger')
+                            navigate('/dashboard')
+                          }}
+                        />
+                        <Button
+                          size="sm"
+                          icon="trash"
+                          variant="danger"
+                          aria-label={`Delete ${user.name}`}
+                          onClick={() => confirmAction(`Permanently delete ${user.name}? This cannot be undone.`) && run(supabase.from('profiles').delete().eq('id', user.id))}
+                        />
+                      </>
+                    ) : null}
                   </div>
                 ) : null}
               </Td>
