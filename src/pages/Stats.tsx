@@ -368,50 +368,15 @@ function PeriodSpending({ data }: { data: ReturnType<typeof worstPeriods> }) {
 function PersonCarousel({ data }: { data: ReturnType<typeof userBalanceCharts> }) {
   const { labels, users } = data
   const trackRef = useRef<HTMLDivElement>(null)
-  const [visibleUsers, setVisibleUsers] = useState<Set<number>>(() => new Set())
 
   const yMin = useMemo(() => Math.min(...users.map((u) => Math.min(...u.net))), [users])
   const yMax = useMemo(() => Math.max(...users.map((u) => Math.max(...u.net))), [users])
 
-  const updateVisibleUsers = () => {
+  const scrollByCard = (direction: number) => {
     const track = trackRef.current
-    if (!track) return
-    const trackBounds = track.getBoundingClientRect()
-    const next = new Set<number>()
-    Array.from(track.children).forEach((child, index) => {
-      const bounds = child.getBoundingClientRect()
-      if (bounds.right > trackBounds.left + 1 && bounds.left < trackBounds.right - 1) next.add(index)
-    })
-    setVisibleUsers((current) => {
-      if (current.size === next.size && [...current].every((index) => next.has(index))) return current
-      return next
-    })
+    const card = track?.firstElementChild as HTMLElement | null
+    if (track && card) track.scrollBy({ left: direction * (card.offsetWidth + 16), behavior: 'smooth' })
   }
-
-  const scrollByPage = (direction: number) => {
-    const track = trackRef.current
-    if (track) track.scrollBy({ left: direction * track.clientWidth * 0.8, behavior: 'smooth' })
-  }
-
-  const scrollToUser = (index: number) => {
-    const track = trackRef.current
-    const card = track?.children[index] as HTMLElement | undefined
-    if (track && card) {
-      const trackLeft = track.getBoundingClientRect().left
-      const cardLeft = card.getBoundingClientRect().left
-      track.scrollTo({ left: cardLeft - trackLeft + track.scrollLeft, behavior: 'smooth' })
-    }
-  }
-
-  useEffect(() => {
-    const frame = requestAnimationFrame(updateVisibleUsers)
-    window.addEventListener('resize', updateVisibleUsers)
-    return () => {
-      cancelAnimationFrame(frame)
-      window.removeEventListener('resize', updateVisibleUsers)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [users.length])
 
   const fmt = (v: number) => (v < 0 ? '-' : '') + '€' + Math.abs(v).toFixed(2)
 
@@ -504,19 +469,36 @@ function PersonCarousel({ data }: { data: ReturnType<typeof userBalanceCharts> }
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-3">
         <Heading size="lg">Ups &amp; Downs, Person by Person</Heading>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => scrollByCard(-1)}
+            aria-label="Previous card"
+            className="size-8 rounded-full border border-zinc-200 dark:border-zinc-700 flex items-center justify-center text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
+          >
+            <Icon name="chevron-left" variant="outline" className="size-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => scrollByCard(1)}
+            aria-label="Next card"
+            className="size-8 rounded-full border border-zinc-200 dark:border-zinc-700 flex items-center justify-center text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
+          >
+            <Icon name="chevron-right" variant="outline" className="size-4" />
+          </button>
+        </div>
       </div>
 
       <div
         ref={trackRef}
-        onScroll={updateVisibleUsers}
-        className="flex gap-4 overflow-x-auto snap-x snap-mandatory pb-2 scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="flex gap-4 overflow-x-auto snap-x snap-mandatory pb-3 scroll-smooth overscroll-x-contain"
       >
         {users.map((u) => (
           <div
             key={u.name}
-            className="snap-start shrink-0 w-full min-w-0 max-w-full lg:w-[calc((100%-2rem)/3)] flex flex-col gap-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-3 md:p-4"
+            className="snap-start shrink-0 w-full min-w-0 max-w-full md:w-[calc((100%-1rem)/2)] lg:w-[calc((100%-2rem)/3)] flex flex-col gap-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-3 md:p-4"
           >
             <div className="flex items-baseline justify-between gap-2">
               <span className="font-semibold text-zinc-900 dark:text-white">{u.name}</span>
@@ -527,50 +509,6 @@ function PersonCarousel({ data }: { data: ReturnType<typeof userBalanceCharts> }
             </div>
           </div>
         ))}
-      </div>
-
-      {/* Manual navigation: swipe/scroll the cards or jump to a person by name. */}
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          onClick={() => scrollByPage(-1)}
-          aria-label="Scroll to previous users"
-          className="size-7 shrink-0 rounded-full border border-zinc-200 dark:border-zinc-700 flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-white"
-        >
-          <Icon name="chevron-left" variant="outline" className="size-4" />
-        </button>
-
-        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {users.map((user, index) => {
-            const isVisible = visibleUsers.has(index)
-            return (
-              <button
-                key={user.name}
-                type="button"
-                onClick={() => scrollToUser(index)}
-                aria-label={`Scroll to ${user.name}`}
-                aria-current={isVisible ? 'true' : undefined}
-                className={cx(
-                  'shrink-0 rounded-full px-3 py-1 text-[11px] font-medium transition-colors',
-                  isVisible
-                    ? 'bg-zinc-300 text-zinc-950 dark:bg-zinc-600 dark:text-white'
-                    : 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400',
-                )}
-              >
-                {user.name}
-              </button>
-            )
-          })}
-        </div>
-
-        <button
-          type="button"
-          onClick={() => scrollByPage(1)}
-          aria-label="Scroll to next users"
-          className="size-7 shrink-0 rounded-full border border-zinc-200 dark:border-zinc-700 flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-white"
-        >
-          <Icon name="chevron-right" variant="outline" className="size-4" />
-        </button>
       </div>
     </div>
   )
