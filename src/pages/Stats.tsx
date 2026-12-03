@@ -368,100 +368,50 @@ function PeriodSpending({ data }: { data: ReturnType<typeof worstPeriods> }) {
 function PersonCarousel({ data }: { data: ReturnType<typeof userBalanceCharts> }) {
   const { labels, users } = data
   const trackRef = useRef<HTMLDivElement>(null)
-  const pillsRef = useRef<HTMLDivElement>(null)
-  const [active, setActive] = useState(0)
-  const [visible, setVisible] = useState(1)
-  const [progress, setProgress] = useState(0)
-  const [playing, setPlaying] = useState(true)
-
-  // mutable state shared with the interval / handlers
-  const s = useRef({ paused: false, playing: true, holding: false, cooldown: false, progress: 0, active: 0, stops: 1, touch: null as null | { x: number; start: boolean; end: boolean } })
-  const autoMs = 5000
-  const stops = Math.max(1, users.length - visible + 1)
-  s.current.stops = stops
-  s.current.playing = playing
+  const [visibleUsers, setVisibleUsers] = useState<Set<number>>(() => new Set())
 
   const yMin = useMemo(() => Math.min(...users.map((u) => Math.min(...u.net))), [users])
   const yMax = useMemo(() => Math.max(...users.map((u) => Math.max(...u.net))), [users])
 
-  const card = () => trackRef.current?.querySelector(':scope > div') as HTMLElement | null
-  const cardWidth = () => (card()?.offsetWidth ?? 0) + 16
-  const atEnd = () => {
-    const t = trackRef.current!
-    return t.scrollLeft + t.clientWidth >= t.scrollWidth - 2
+  const updateVisibleUsers = () => {
+    const track = trackRef.current
+    if (!track) return
+    const trackBounds = track.getBoundingClientRect()
+    const next = new Set<number>()
+    Array.from(track.children).forEach((child, index) => {
+      const bounds = child.getBoundingClientRect()
+      if (bounds.right > trackBounds.left + 1 && bounds.left < trackBounds.right - 1) next.add(index)
+    })
+    setVisibleUsers((current) => {
+      if (current.size === next.size && [...current].every((index) => next.has(index))) return current
+      return next
+    })
   }
-  const atStart = () => trackRef.current!.scrollLeft <= 2
-  const goTo = (i: number) => trackRef.current?.scrollTo({ left: i * cardWidth(), behavior: 'smooth' })
-  const setProg = (v: number) => {
-    s.current.progress = v
-    setProgress(v)
-  }
-  const measure = () => {
-    if (!card()) return
-    setVisible(Math.max(1, Math.round(trackRef.current!.clientWidth / cardWidth())))
-  }
-  const step = (dir: number) => {
-    setProg(0)
-    goTo((s.current.active + dir + s.current.stops) % s.current.stops)
-  }
-  const autoNext = () => goTo(atEnd() ? 0 : s.current.active + 1)
-  const wrap = (dir: number) => {
-    if (s.current.cooldown) return
-    if (dir < 0 && atStart()) goTo(s.current.stops - 1)
-    else if (dir > 0 && atEnd()) goTo(0)
-    else return
-    s.current.cooldown = true
-    setTimeout(() => (s.current.cooldown = false), 900)
-  }
-  const resumeLater = () => setTimeout(() => (s.current.paused = false), 6000)
 
-  const onScroll = () => {
-    const t = trackRef.current!
-    const i = atEnd() ? s.current.stops - 1 : Math.min(Math.round(t.scrollLeft / cardWidth()), s.current.stops - 1)
-    if (i !== s.current.active) {
-      s.current.active = i
-      setActive(i)
-      setProg(0)
-      s.current.holding = false
+  const scrollByPage = (direction: number) => {
+    const track = trackRef.current
+    if (track) track.scrollBy({ left: direction * track.clientWidth * 0.8, behavior: 'smooth' })
+  }
+
+  const scrollToUser = (index: number) => {
+    const track = trackRef.current
+    const card = track?.children[index] as HTMLElement | undefined
+    if (track && card) {
+      const trackLeft = track.getBoundingClientRect().left
+      const cardLeft = card.getBoundingClientRect().left
+      track.scrollTo({ left: cardLeft - trackLeft + track.scrollLeft, behavior: 'smooth' })
     }
   }
 
   useEffect(() => {
-    requestAnimationFrame(measure)
-    const onResize = () => measure()
-    window.addEventListener('resize', onResize)
-    const timer = setInterval(() => {
-      const st = s.current
-      if (!st.playing || st.paused || st.holding) return
-      let p = st.progress + (100 * 50) / autoMs
-      if (p >= 100) {
-        // keep the bar full while the slide scrolls; onScroll resets it once the next card is current
-        p = 100
-        st.holding = true
-        autoNext()
-        setTimeout(() => {
-          if (st.holding) {
-            st.holding = false
-            setProg(0)
-          }
-        }, 1500)
-      }
-      setProg(p)
-    }, 50)
+    const frame = requestAnimationFrame(updateVisibleUsers)
+    window.addEventListener('resize', updateVisibleUsers)
     return () => {
-      window.removeEventListener('resize', onResize)
-      clearInterval(timer)
+      cancelAnimationFrame(frame)
+      window.removeEventListener('resize', updateVisibleUsers)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
-  // keep the active pill in view, scrolling the pill row forward/back with the slides
-  useEffect(() => {
-    const row = pillsRef.current
-    const pill = row?.querySelectorAll(':scope > button')[active] as HTMLElement | undefined
-    if (!row || !pill) return
-    row.scrollTo({ left: pill.offsetLeft - (row.clientWidth - pill.offsetWidth) / 2, behavior: 'smooth' })
-  }, [active])
+  }, [users.length])
 
   const fmt = (v: number) => (v < 0 ? '-' : '') + '€' + Math.abs(v).toFixed(2)
 
@@ -560,26 +510,7 @@ function PersonCarousel({ data }: { data: ReturnType<typeof userBalanceCharts> }
 
       <div
         ref={trackRef}
-        onScroll={onScroll}
-        onMouseEnter={() => (s.current.paused = true)}
-        onMouseLeave={() => (s.current.paused = false)}
-        onTouchStart={(e) => {
-          s.current.paused = true
-          s.current.touch = { x: e.touches[0].clientX, start: atStart(), end: atEnd() }
-        }}
-        onTouchEnd={(e) => {
-          const t = s.current.touch
-          if (t) {
-            const dx = e.changedTouches[0].clientX - t.x
-            if (t.start && dx > 50) wrap(-1)
-            else if (t.end && dx < -50) wrap(1)
-          }
-          s.current.touch = null
-          resumeLater()
-        }}
-        onWheel={(e) => {
-          if (Math.abs(e.deltaX) > Math.abs(e.deltaY) && Math.abs(e.deltaX) > 20) wrap(e.deltaX)
-        }}
+        onScroll={updateVisibleUsers}
         className="flex gap-4 overflow-x-auto snap-x snap-mandatory pb-2 scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {users.map((u) => (
@@ -598,57 +529,47 @@ function PersonCarousel({ data }: { data: ReturnType<typeof userBalanceCharts> }
         ))}
       </div>
 
-      {/* controls + story-style progress (one stop per scroll position, labelled by its first person) */}
-      <div className="flex items-center gap-2 lg:justify-center">
+      {/* Manual navigation: swipe/scroll the cards or jump to a person by name. */}
+      <div className="flex items-center gap-2">
         <button
           type="button"
-          onClick={() => step(-1)}
-          aria-label="Previous"
+          onClick={() => scrollByPage(-1)}
+          aria-label="Scroll to previous users"
           className="size-7 shrink-0 rounded-full border border-zinc-200 dark:border-zinc-700 flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-white"
         >
           <Icon name="chevron-left" variant="outline" className="size-4" />
         </button>
 
-        <div ref={pillsRef} className="relative flex min-w-0 flex-1 items-center gap-1 overflow-x-auto lg:flex-initial lg:max-w-2xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {Array.from({ length: stops }, (_, i) => (
-            <button
-              key={i}
-              type="button"
-              onClick={() => {
-                goTo(i)
-                setProg(0)
-              }}
-              aria-label={users[i].name}
-              className="relative h-6 shrink-0 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800"
-            >
-              <span className="absolute inset-y-0 left-0 bg-zinc-300 dark:bg-zinc-600" style={{ width: `${i < active ? 100 : i === active ? progress : 0}%` }}></span>
-              <span
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {users.map((user, index) => {
+            const isVisible = visibleUsers.has(index)
+            return (
+              <button
+                key={user.name}
+                type="button"
+                onClick={() => scrollToUser(index)}
+                aria-label={`Scroll to ${user.name}`}
+                aria-current={isVisible ? 'true' : undefined}
                 className={cx(
-                  'relative block whitespace-nowrap px-3 text-[11px] leading-6 text-zinc-600 dark:text-zinc-300',
-                  i === active ? 'font-bold text-zinc-900 dark:text-white' : 'font-medium',
+                  'shrink-0 rounded-full px-3 py-1 text-[11px] font-medium transition-colors',
+                  isVisible
+                    ? 'bg-zinc-300 text-zinc-950 dark:bg-zinc-600 dark:text-white'
+                    : 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400',
                 )}
               >
-                {users[i].name}
-              </span>
-            </button>
-          ))}
+                {user.name}
+              </button>
+            )
+          })}
         </div>
 
         <button
           type="button"
-          onClick={() => step(1)}
-          aria-label="Next"
+          onClick={() => scrollByPage(1)}
+          aria-label="Scroll to next users"
           className="size-7 shrink-0 rounded-full border border-zinc-200 dark:border-zinc-700 flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-white"
         >
           <Icon name="chevron-right" variant="outline" className="size-4" />
-        </button>
-        <button
-          type="button"
-          onClick={() => setPlaying((p) => !p)}
-          aria-label={playing ? 'Pause' : 'Play'}
-          className="size-7 shrink-0 rounded-full bg-[var(--color-accent)] text-[var(--color-accent-foreground)] flex items-center justify-center"
-        >
-          <Icon name={playing ? 'pause' : 'play'} variant="outline" className="size-4" />
         </button>
       </div>
     </div>
